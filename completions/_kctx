@@ -1,0 +1,12 @@
+#compdef kctx
+
+_kctx() {
+  local -a contexts
+  if (( $+commands[kubectl] )); then
+    contexts=(${(f)"$(kubectl config get-contexts -o name 2>/dev/null)"})
+  fi
+  contexts+=('-')
+  _describe 'kubectl context' contexts
+}
+
+_kctx "$@"

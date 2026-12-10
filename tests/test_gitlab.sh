@@ -99,6 +99,34 @@ case "$cmd" in
     fi
     ;;
 
+  mr)
+    sub="${1:-}"; shift || true
+    case "$sub" in
+      list)
+        printf '[{"iid":42,"title":"Add feature X","source_branch":"feat/x","target_branch":"main","state":"opened","author":{"username":"jindrich"},"web_url":"https://gitlab.com/org/repo/-/merge_requests/42"}]\n'
+        exit 0
+        ;;
+      checkout|view|create)
+        printf 'MR_%s:%s\n' "$sub" "$*" > "${MOCK_MR_LOG:?}"
+        exit 0
+        ;;
+    esac
+    ;;
+
+  ci)
+    sub="${1:-}"; shift || true
+    case "$sub" in
+      get)
+        printf '{"id":888,"status":"failed","ref":"feat/x","web_url":"https://gitlab.com/org/repo/-/pipelines/888","jobs":[{"id":11,"name":"lint","stage":"test","status":"success"},{"id":22,"name":"unit","stage":"test","status":"failed"}]}\n'
+        exit 0
+        ;;
+      trace|retry|view)
+        printf 'CI_%s:%s\n' "$sub" "$*" > "${MOCK_CI_LOG:?}"
+        exit 0
+        ;;
+    esac
+    ;;
+
   config)
     sub="${1:-}"; shift || true
     key="${1:-}"; shift || true
@@ -334,6 +362,33 @@ assert_contains "tf_gl_init passes reconfigure" "-reconfigure" "$tf_log"
 assert_contains "tf_gl_init passes TF_HTTP_USERNAME" "USER=jindrich" "$tf_log"
 assert_contains "tf_gl_init passes TF_HTTP_PASSWORD" "PASS=glpat-ephemeral-secret-123" "$tf_log"
 assert_contains "tf_gl_init auto-revoked PAT" "REVOKED:gitlab.admin.local:9001" "$(cat "$MOCK_REVOKE_LOG")"
+
+# 19. gl_mr and gl_ci
+cat > "$TMP_DIR/bin/fzf" <<'EOF'
+#!/usr/bin/env bash
+head -n 1
+EOF
+chmod +x "$TMP_DIR/bin/fzf"
+export MOCK_MR_LOG="$TMP_DIR/state/mr.log"
+export MOCK_CI_LOG="$TMP_DIR/state/ci.log"
+
+gl_mr checkout >/dev/null 2>&1
+assert_eq "gl_mr checkout picks iid 42" "MR_checkout:42" "$(cat "$MOCK_MR_LOG")"
+gl_mr web >/dev/null 2>&1
+assert_eq "gl_mr web opens iid 42" "MR_view:--web 42" "$(cat "$MOCK_MR_LOG")"
+gl_mr new --draft >/dev/null 2>&1
+assert_eq "gl_mr new passes --fill and extra args" "MR_create:--fill --draft" "$(cat "$MOCK_MR_LOG")"
+
+ci_status_out="$(gl_ci status)"
+assert_contains "gl_ci status shows pipeline" "Pipeline #888  [failed]" "$ci_status_out"
+assert_contains "gl_ci status lists failed job first" "[failed]  test / unit  (#22)" "$ci_status_out"
+
+# `-f` with single failed job auto-traces job #22 directly without needing fzf
+gl_ci -f >/dev/null 2>&1
+assert_eq "gl_ci -f auto-traces sole failed job" "CI_trace:22 --pipeline-id 888" "$(cat "$MOCK_CI_LOG")"
+
+gl_ci retry -f >/dev/null 2>&1
+assert_eq "gl_ci retry -f retries job 22" "CI_retry:22 --pipeline-id 888" "$(cat "$MOCK_CI_LOG")"
 
 SHELL_NAME="${ZSH_VERSION:+zsh}"
 SHELL_NAME="${SHELL_NAME:-bash}"

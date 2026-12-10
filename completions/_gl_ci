@@ -1,0 +1,26 @@
+#compdef gl_ci
+
+_gl_ci() {
+  local -a subcmds
+  subcmds=(
+    'trace:Pick a job (failed first) and stream its log'
+    'status:Show latest pipeline and job statuses'
+    'retry:Pick a job and retry it'
+    'view:Open interactive glab ci view TUI (or browser with -w)'
+  )
+
+  _arguments -s \
+    '1: :->subcmd' \
+    '(-b --branch)'{-b,--branch}'[Branch name]:branch:' \
+    '(-p --pipeline --pipeline-id)'{-p,--pipeline,--pipeline-id}'[Explicit pipeline ID]:pipeline_id:' \
+    '(-f --failed)'{-f,--failed}'[Filter to failed jobs]' \
+    '(-w --web)'{-w,--web}'[Open pipeline in browser]' \
+    '(-R --repo)'{-R,--repo}'[Target another GitLab repository]:repo:' \
+    '(-h --help)'{-h,--help}'[Show help]'
+
+  if [[ "$state" == "subcmd" ]]; then
+    _describe 'gl_ci action' subcmds
+  fi
+}
+
+_gl_ci "$@"

@@ -1,0 +1,55 @@
+#compdef gl_token
+
+_gl_token_complete_hosts() {
+  local -a hosts
+  if (( $+functions[_gl_token_list_hosts] )); then
+    hosts=(${(f)"$(_gl_token_list_hosts 2>/dev/null)"})
+  fi
+  (( ${#hosts} )) && _describe 'GitLab host' hosts
+}
+
+_gl_token() {
+  local -a subcmds
+  subcmds=(
+    'exec:Run a command with token env vars (auto-revokes PAT on exit)'
+    'revoke:Revoke a PAT (default: last PAT created in shell)'
+    'list:List active personal access tokens on host'
+    'hosts:List GitLab hosts configured in glab'
+    'presets:List target env var presets'
+    'status:Show detected host and current token env status'
+    'unset:Unset token variables exported by gl_token'
+    'help:Show help'
+  )
+
+  _arguments -s \
+    '1: :->subcmd_or_opt' \
+    '(-H --host)'{-H,--host}'[GitLab hostname]:host:_gl_token_complete_hosts' \
+    '(-m --mode)'{-m,--mode}'[Token acquisition mode]:mode:((auto\:"PAT if admin, else 2h OAuth2 token from glab" pat\:"Create shortest-lived PAT via glab" oauth\:"Refresh and extract 2h OAuth2 token"))' \
+    '*'{-t,--for,--target,--preset}'[Target env var preset]:preset:((gitlab\:"GITLAB_TOKEN" tf-state\:"TF_HTTP_USERNAME + TF_HTTP_PASSWORD" tf-provider\:"GITLAB_TOKEN + GITLAB_BASE_URL" tf-all\:"TF state + GitLab provider" tf-var\:"TF_VAR_gitlab_token"))' \
+    '(--tf --tf-state)'{--tf,--tf-state}'[Shorthand for --for tf-state]' \
+    '*--var[Custom env var name for token]:variable:' \
+    '*--user-var[Custom env var name for username]:variable:' \
+    '*--url-var[Custom env var name for API base URL]:variable:' \
+    '--user[Override username value]:username:' \
+    '--base-url[Also set GITLAB_BASE_URL]' \
+    '*'{-S,--scope}'[PAT scope]:scope:(api read_api read_user read_repository write_repository read_registry write_registry k8s_proxy)' \
+    '(-d --days)'{-d,--days}'[PAT lifetime in UTC days]:days:' \
+    '(-E --expires-at)'{-E,--expires-at}'[Explicit PAT expiration date YYYY-MM-DD]:date:' \
+    '(-n --name)'{-n,--name}'[Custom PAT name]:name:' \
+    '--env[Write KEY=VALUE to dotenv file]:file:_files' \
+    '--envrc[Write export KEY=VALUE to direnv file]:file:_files' \
+    '--append[Append to file instead of upsert]' \
+    '--direnv-allow[Run direnv allow after writing --envrc]' \
+    '(-p --print)'{-p,--print}'[Print raw token to stdout only]' \
+    '(-q --quiet)'{-q,--quiet}'[Suppress informational output]' \
+    '--all-helpers[Revoke all active gl-helper-* PATs]' \
+    '(-h --help)'{-h,--help}'[Show help]'
+
+  case "$state" in
+    subcmd_or_opt)
+      _describe 'gl_token command' subcmds
+      ;;
+  esac
+}
+
+_gl_token "$@"

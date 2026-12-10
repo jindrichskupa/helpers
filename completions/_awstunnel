@@ -1,0 +1,25 @@
+#compdef awstunnel
+
+_awstunnel_profiles() {
+  local -a profiles
+  if (( $+commands[aws] )); then
+    profiles=(${(f)"$(aws configure list-profiles 2>/dev/null)"})
+  fi
+  (( ${#profiles} )) && _describe 'AWS profile' profiles
+}
+
+_awstunnel() {
+  _arguments -s \
+    '(-p --profile)'{-p,--profile}'[AWS profile]:profile:_awstunnel_profiles' \
+    '(-r --region)'{-r,--region}'[AWS region]:region:' \
+    '(-i --instance)'{-i,--instance}'[Bastion EC2 instance ID]:instance_id:' \
+    '(-H --host)'{-H,--host}'[Remote target hostname]:host:' \
+    '(-P --remote-port --port)'{-P,--remote-port,--port}'[Remote target port]:port:' \
+    '(-l --local-port --local)'{-l,--local-port,--local}'[Local port on localhost]:port:' \
+    '--sso[Auto-run aws sso login if session expired]' \
+    '--no-sso-check[Skip pre-flight STS check]' \
+    '--all-engines[Include non-PostgreSQL RDS endpoints]' \
+    '(-h --help)'{-h,--help}'[Show help]'
+}
+
+_awstunnel "$@"

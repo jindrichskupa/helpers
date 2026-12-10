@@ -1,0 +1,23 @@
+#compdef gwt
+
+_gwt() {
+  local -a subcmds branches
+  subcmds=(
+    'cd:Pick a worktree via fzf and cd into it'
+    'ls:List worktrees of current repo with status'
+    'add:Create a new worktree (and branch if needed) and cd into it'
+    'clean:Interactively remove linked worktrees'
+    'rm:Alias for clean'
+  )
+
+  if (( CURRENT == 2 )); then
+    _describe 'gwt command' subcmds
+  elif (( CURRENT == 3 )) && [[ "${words[2]}" == "add" || "${words[2]}" == "new" ]]; then
+    if (( $+commands[git] )); then
+      branches=(${(f)"$(git for-each-ref --format='%(refname:short)' refs/heads 2>/dev/null)"})
+      (( ${#branches} )) && _describe 'branch' branches
+    fi
+  fi
+}
+
+_gwt "$@"

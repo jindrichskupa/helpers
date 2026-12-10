@@ -13,7 +13,8 @@ class Helpers < Formula
   depends_on "jq"
 
   def install
-    prefix.install "init.sh", "config.example.sh", "lib", "modules"
+    prefix.install "init.sh", "config.example.sh", "lib", "modules", "completions"
+    zsh_completion.install_symlink Dir[prefix/"completions/_*"]
     bin.install Dir["bin/*"] if Dir.exist?("bin") && !Dir.empty?("bin")
     doc.install "README.md"
   end

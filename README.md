@@ -46,6 +46,7 @@ Všechny cesty (`HELPERS_SRC_DIR`, `HELPERS_WORK_DIR`, `HELPERS_SRC_OLD_DIR`), v
 helpers config init   # vytvoří ~/.config/helpers/config.sh ze šablony config.example.sh
 helpers config        # otevře konfiguraci v $EDITOR
 helpers config show   # vypíše aktivní hodnoty
+helpers doctor        # zkontroluje konfiguraci, adresáře a nainstalované nástroje
 helpers reload        # znovu načte konfiguraci i moduly
 ```
 
@@ -62,7 +63,8 @@ Kompletní přehled všech dostupných funkcí vypíše příkaz `helpers` (př�
 │   └── release.yml          # Tag release + auto-update Formula/helpers.rb v jindrichskupa/homebrew-tap
 ├── packaging/homebrew/
 │   └── helpers.rb           # Zdroj pravdy pro Homebrew formuli
-├── init.sh                  # Entrypoint (načte config, lib/*.sh, modules/*.sh a user modules)
+├── completions/             # Zsh tab-completions (_helpers, _gl_token, _gl_mr, _gl_ci, _aws*, _gwt, _k*)
+├── init.sh                  # Entrypoint (načte config, lib/*.sh, modules/*.sh, completions a user modules)
 ├── config.example.sh        # Šablona uživatelské konfigurace pro `helpers config init`
 ├── lib/
 │   ├── common.sh            # Logování, kontrola příkazů, portabilní UTC datum
@@ -70,7 +72,7 @@ Kompletní přehled všech dostupných funkcí vypíše příkaz `helpers` (př�
 ├── modules/
 │   ├── aws.sh               # `awspsql`, `awstunnel`, `awsp` (`aws_profile`)
 │   ├── git.sh               # `clone`, `precommit`, `git_clean_branches`, `git_clean_worktrees`, `gwt`
-│   ├── gitlab.sh            # `gl_token`, `gitlab2envs` (`gl_vars`)
+│   ├── gitlab.sh            # `gl_token`, `gitlab2envs` (`gl_vars`), `gl_mr`, `gl_ci`
 │   ├── k8s.sh               # `ksecret`, `klogs`, `kexec`, `kctx`, `kns`
 │   ├── projects.sh          # `prj`, `prjcode`, `work`, `workcode`, `prjold`, `prjcodeold`
 │   └── terraform.sh         # `tf`, `otf`, `tf_gl_init`, `tf_state`, `tf_clean`
@@ -82,7 +84,7 @@ Kompletní přehled všech dostupných funkcí vypíše příkaz `helpers` (př�
 
 ## Moduly
 
-### `modules/gitlab.sh` — `gl_token`, `gitlab2envs` (`gl_vars`)
+### `modules/gitlab.sh` — `gl_token`, `gitlab2envs` (`gl_vars`), `gl_mr`, `gl_ci`
 
 #### `gl_token` — krátkodobé osobní GitLab tokeny přes `glab`
 - **Režimy (`--mode`):**
@@ -113,6 +115,10 @@ gitlab2envs prod              # scope `prod` (+ `*`)
 gitlab2envs --pick            # výběr scope přes fzf
 gitlab2envs prod --no-file    # jen export do shellu
 ```
+
+#### `gl_mr` & `gl_ci` — Merge Requesty a CI pipelines
+- **`gl_mr [checkout|view|web|new|ls]`** — vybere otevřený MR přes `fzf` (filtry `--mine`, `--review`, `--all`) a checkoutne ho, otevře v prohlížeči (`-w`) nebo založí nový (`gl_mr new`).
+- **`gl_ci [trace|status|retry|view]`** — najde poslední pipeline pro aktuální větev (seřadí failnuté joby nahoru); `gl_ci -f` rovnou pustí `glab ci trace` na failnutý job, `gl_ci retry -f` ho zopakuje.
 
 ---
 

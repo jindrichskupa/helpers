@@ -1,0 +1,25 @@
+#compdef helpers
+
+_helpers() {
+  local -a subcmds config_cmds
+  subcmds=(
+    'list:Show all available helper functions'
+    'config:Manage local configuration (~/.config/helpers/config.sh)'
+    'doctor:Check config, directories, and required/optional tools'
+    'reload:Reload all helper modules and configuration'
+  )
+  config_cmds=(
+    'edit:Open config.sh in $EDITOR (creating from template if missing)'
+    'init:Create config.sh from template without overwriting'
+    'path:Print config file path'
+    'show:Display active HELPERS_* configuration values'
+  )
+
+  if (( CURRENT == 2 )); then
+    _describe 'helpers command' subcmds
+  elif (( CURRENT == 3 )) && [[ "${words[2]}" == "config" ]]; then
+    _describe 'config action' config_cmds
+  fi
+}
+
+_helpers "$@"

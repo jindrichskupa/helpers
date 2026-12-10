@@ -4,6 +4,8 @@
 # @cmd gl_token - Get short-lived GitLab token via glab (export, .env/.envrc, or ephemeral exec)
 # @cmd gitlab2envs - Export GitLab CI/CD variables for a scope to .env.gitlab and shell
 # @cmd gl_vars - Alias for gitlab2envs
+# @cmd gl_mr - Pick GitLab merge requests via fzf (checkout, view/web, create, list)
+# @cmd gl_ci - Inspect GitLab CI pipeline for current branch (trace failed jobs, status, retry, view)
 
 # Internal wrapper around `glab` isolated from exported GITLAB_TOKEN / git remote collisions.
 # Usage: _gl_token_glab <host> <glab args...>
@@ -1353,4 +1355,375 @@ gitlab2envs() {
 
 gl_vars() {
   gitlab2envs "$@"
+}
+
+_gl_mr_usage() {
+  cat <<'EOF'
+Usage:
+  gl_mr [checkout|view|web|new|ls] [options]
+
+Interactive GitLab Merge Request helper powered by `glab` + `fzf`.
+
+Actions:
+  checkout, co  (default) Pick an open MR via fzf and check it out locally
+  view                    Pick an MR via fzf and print its details (`-w` opens browser)
+  web                     Pick an MR via fzf and open it in the browser
+  new, create             Create a new MR for the current branch (`glab mr create --fill`)
+  ls                      List merge requests
+
+Options:
+  -a, --all               Include closed and merged MRs
+      --mine              Only MRs authored by @me
+      --review            Only MRs where @me is reviewer
+  -w, --web               Open selected MR in browser
+  -R, --repo <owner/repo> Target another GitLab repository
+  -h, --help              Show this help
+
+Examples:
+  gl_mr                   # Pick an open MR via fzf and checkout
+  gl_mr --review -w       # Pick an MR awaiting your review and open in browser
+  gl_mr new               # Create MR for current branch with auto-filled title/description
+EOF
+}
+
+gl_mr() {
+  _helpers_require_cmd glab || return 1
+
+  local action="checkout"
+  case "${1:-}" in
+    checkout|co) action="checkout"; shift ;;
+    view)        action="view"; shift ;;
+    web)         action="web"; shift ;;
+    new|create)  action="new"; shift ;;
+    ls|list)     action="ls"; shift ;;
+    -h|--help|help)
+      _gl_mr_usage
+      return 0
+      ;;
+  esac
+
+  local filter_all=0
+  local filter_mine=0
+  local filter_review=0
+  local open_web=0
+  local repo=""
+
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -h|--help)
+        _gl_mr_usage
+        return 0
+        ;;
+      -a|--all)
+        filter_all=1
+        shift
+        ;;
+      --mine)
+        filter_mine=1
+        shift
+        ;;
+      --review)
+        filter_review=1
+        shift
+        ;;
+      -w|--web)
+        open_web=1
+        shift
+        ;;
+      -R|--repo)
+        [ $# -ge 2 ] || { _helpers_log_error "missing value for $1"; return 1; }
+        repo="$2"
+        shift 2
+        ;;
+      --repo=*)
+        repo="${1#*=}"
+        shift
+        ;;
+      --)
+        shift
+        break
+        ;;
+      *)
+        if [ "$action" = "new" ]; then
+          break
+        fi
+        _helpers_log_error "unknown option: $1 (try: gl_mr --help)"
+        return 1
+        ;;
+    esac
+  done
+
+  if [ "$action" = "new" ]; then
+    if [ -n "$repo" ]; then
+      _gl_token_glab "" mr create --repo "$repo" --fill "$@"
+    else
+      _gl_token_glab "" mr create --fill "$@"
+    fi
+    return $?
+  fi
+
+  # Build `glab mr list` filter flags cleanly without shell-specific arrays
+  set --
+  [ -n "$repo" ] && set -- "$@" --repo "$repo"
+  [ "$filter_all" -eq 1 ] && set -- "$@" --all
+  [ "$filter_mine" -eq 1 ] && set -- "$@" --author=@me
+  [ "$filter_review" -eq 1 ] && set -- "$@" --reviewer=@me
+
+  if [ "$action" = "ls" ]; then
+    _gl_token_glab "" mr list "$@"
+    return $?
+  fi
+
+  _helpers_require_cmd jq || return 1
+  _helpers_require_cmd fzf || return 1
+
+  local mr_json rows
+  if ! mr_json="$(_gl_token_glab "" mr list "$@" --output json 2>&1)"; then
+    _helpers_log_error "glab mr list failed"
+    printf '%s\n' "$mr_json" >&2
+    return 1
+  fi
+
+  rows="$(printf '%s' "$mr_json" | jq -r '
+    .[] |
+    "\(.iid)\t!\(.iid)  \(.title | gsub("[\r\n\t]+"; " "))  [\(.source_branch) -> \(.target_branch)]  @\(.author.username // "-")\t\(.web_url // "")\t\(.state // "")"
+  ' 2>/dev/null)"
+
+  if [ -z "$rows" ]; then
+    _helpers_log_info "No matching merge requests found."
+    return 0
+  fi
+
+  local selected iid
+  # shellcheck disable=SC2016
+  selected="$(
+    printf '%s\n' "$rows" | _GL_MR_REPO="$repo" fzf \
+      --prompt="MR (${action})> " \
+      --delimiter='\t' \
+      --with-nth='2' \
+      --height=60% \
+      --layout=reverse \
+      --preview='iid={1}; if [ -n "$_GL_MR_REPO" ]; then env -u GITLAB_TOKEN GLAB_CHECK_UPDATE=false GLAB_SHOW_WHATS_NEW=false glab mr view "$iid" --repo "$_GL_MR_REPO" 2>/dev/null; else env -u GITLAB_TOKEN GLAB_CHECK_UPDATE=false GLAB_SHOW_WHATS_NEW=false glab mr view "$iid" 2>/dev/null; fi' \
+      --preview-window='right:50%:wrap'
+  )" || return 0
+  [ -n "$selected" ] || return 0
+
+  iid="$(printf '%s' "$selected" | awk -F'\t' '{print $1}')"
+
+  if [ "$open_web" -eq 1 ] || [ "$action" = "web" ]; then
+    if [ -n "$repo" ]; then
+      _gl_token_glab "" mr view --web --repo "$repo" "$iid"
+    else
+      _gl_token_glab "" mr view --web "$iid"
+    fi
+  elif [ "$action" = "view" ]; then
+    if [ -n "$repo" ]; then
+      _gl_token_glab "" mr view --repo "$repo" "$iid"
+    else
+      _gl_token_glab "" mr view "$iid"
+    fi
+  else
+    if [ -n "$repo" ]; then
+      _gl_token_glab "" mr checkout --repo "$repo" "$iid"
+    else
+      _gl_token_glab "" mr checkout "$iid"
+    fi
+  fi
+}
+
+_gl_ci_usage() {
+  cat <<'EOF'
+Usage:
+  gl_ci [trace|status|retry|view] [options]
+
+Inspects the latest GitLab CI/CD pipeline for the current branch (or given
+branch / pipeline ID). Failed and running jobs are sorted to the top.
+
+Actions:
+  trace   (default) Pick a job (or auto-pick the sole failed job with `-f`) and stream its log
+  status            Print latest pipeline and job statuses
+  retry             Pick a job via fzf and retry it
+  view              Open interactive `glab ci view` TUI (or browser with `-w`)
+
+Options:
+  -b, --branch <name>     Branch name (default: current git branch)
+  -p, --pipeline <id>     Explicit pipeline ID
+  -f, --failed            Filter to failed jobs (auto-traces if only 1 failed job)
+  -w, --web               Open pipeline in browser (for `view`)
+  -R, --repo <owner/repo> Target another GitLab repository
+  -h, --help              Show this help
+
+Examples:
+  gl_ci                   # Pick a job from current branch's latest pipeline (failed first) and trace
+  gl_ci -f                # Immediately trace the failed job on current branch
+  gl_ci status            # Show pipeline & job status summary
+  gl_ci retry -f          # Pick a failed job and retry it
+EOF
+}
+
+gl_ci() {
+  _helpers_require_cmd glab || return 1
+
+  local action="trace"
+  case "${1:-}" in
+    trace|status|retry|view)
+      action="$1"
+      shift
+      ;;
+    -h|--help|help)
+      _gl_ci_usage
+      return 0
+      ;;
+  esac
+
+  local branch=""
+  local pipeline_id=""
+  local failed_only=0
+  local open_web=0
+  local repo=""
+
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -h|--help)
+        _gl_ci_usage
+        return 0
+        ;;
+      -b|--branch)
+        [ $# -ge 2 ] || { _helpers_log_error "missing value for $1"; return 1; }
+        branch="$2"
+        shift 2
+        ;;
+      --branch=*)
+        branch="${1#*=}"
+        shift
+        ;;
+      -p|--pipeline|--pipeline-id)
+        [ $# -ge 2 ] || { _helpers_log_error "missing value for $1"; return 1; }
+        pipeline_id="$2"
+        shift 2
+        ;;
+      --pipeline=*|--pipeline-id=*)
+        pipeline_id="${1#*=}"
+        shift
+        ;;
+      -f|--failed)
+        failed_only=1
+        shift
+        ;;
+      -w|--web)
+        open_web=1
+        shift
+        ;;
+      -R|--repo)
+        [ $# -ge 2 ] || { _helpers_log_error "missing value for $1"; return 1; }
+        repo="$2"
+        shift 2
+        ;;
+      --repo=*)
+        repo="${1#*=}"
+        shift
+        ;;
+      *)
+        _helpers_log_error "unknown option: $1 (try: gl_ci --help)"
+        return 1
+        ;;
+    esac
+  done
+
+  if [ "$action" = "view" ]; then
+    set --
+    [ -n "$repo" ] && set -- "$@" --repo "$repo"
+    [ "$open_web" -eq 1 ] && set -- "$@" --web
+    [ -n "$branch" ] && set -- "$@" "$branch"
+    _gl_token_glab "" ci view "$@"
+    return $?
+  fi
+
+  _helpers_require_cmd jq || return 1
+
+  # Fetch pipeline + jobs metadata via `glab ci get --output json`
+  set -- --output json
+  [ -n "$repo" ] && set -- "$@" --repo "$repo"
+  [ -n "$branch" ] && set -- "$@" --branch "$branch"
+  [ -n "$pipeline_id" ] && set -- "$@" --pipeline-id "$pipeline_id"
+
+  local pipe_json
+  if ! pipe_json="$(_gl_token_glab "" ci get "$@" 2>&1)"; then
+    _helpers_log_error "glab ci get failed (no pipeline found for branch?)"
+    printf '%s\n' "$pipe_json" >&2
+    return 1
+  fi
+
+  local pid pstatus pref purl
+  pid="$(printf '%s' "$pipe_json" | jq -r '.id // empty' 2>/dev/null)"
+  pstatus="$(printf '%s' "$pipe_json" | jq -r '.status // "unknown"' 2>/dev/null)"
+  pref="$(printf '%s' "$pipe_json" | jq -r '.ref // ""' 2>/dev/null)"
+  purl="$(printf '%s' "$pipe_json" | jq -r '.web_url // ""' 2>/dev/null)"
+
+  local jobs_rows
+  jobs_rows="$(printf '%s' "$pipe_json" | jq -r --argjson fonly "$failed_only" '
+    (.jobs // [])
+    | map(select($fonly == 0 or .status == "failed"))
+    | sort_by(
+        if .status == "failed" then 0
+        elif .status == "running" then 1
+        elif .status == "pending" then 2
+        elif .status == "canceled" then 3
+        elif .status == "manual" then 4
+        else 5 end,
+        .stage,
+        .name
+      )
+    | .[]
+    | "\(.id)\t[\(.status)]  \(.stage) / \(.name)  (#\(.id))\t\(.status)\t\(.name)"
+  ' 2>/dev/null)"
+
+  if [ "$action" = "status" ]; then
+    printf 'Pipeline #%s  [%s]  ref=%s\n' "${pid:-?}" "$pstatus" "${pref:-?}"
+    [ -n "$purl" ] && printf 'URL: %s\n' "$purl"
+    if [ -n "$jobs_rows" ]; then
+      printf '\nJobs:\n'
+      printf '%s\n' "$jobs_rows" | awk -F'\t' '{ printf "  %s\n", $2 }'
+    fi
+    return 0
+  fi
+
+  if [ -z "$jobs_rows" ]; then
+    if [ "$failed_only" -eq 1 ]; then
+      _helpers_log_info "No failed jobs in pipeline #${pid:-?} (${pstatus})."
+    else
+      _helpers_log_warn "No jobs found in pipeline #${pid:-?}."
+    fi
+    return 0
+  fi
+
+  local job_count selected job_id
+  job_count="$(printf '%s\n' "$jobs_rows" | wc -l | tr -d '[:space:]')"
+
+  if [ "$failed_only" -eq 1 ] && [ "$job_count" = "1" ]; then
+    selected="$jobs_rows"
+  else
+    _helpers_require_cmd fzf || return 1
+    selected="$(
+      printf '%s\n' "$jobs_rows" | fzf \
+        --prompt="CI #${pid:-?} [${pstatus}] (${action})> " \
+        --delimiter='\t' \
+        --with-nth='2' \
+        --height=50% \
+        --layout=reverse
+    )" || return 0
+    [ -n "$selected" ] || return 0
+  fi
+
+  job_id="$(printf '%s' "$selected" | awk -F'\t' '{print $1}')"
+
+  set -- "$job_id"
+  [ -n "$repo" ] && set -- "$@" --repo "$repo"
+  [ -n "$pid" ] && set -- "$@" --pipeline-id "$pid"
+
+  if [ "$action" = "retry" ]; then
+    _gl_token_glab "" ci retry "$@"
+  else
+    _gl_token_glab "" ci trace "$@"
+  fi
 }

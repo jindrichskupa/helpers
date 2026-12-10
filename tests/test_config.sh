@@ -92,6 +92,12 @@ fi
 prjold_err="$(prjold 2>&1 || true)"
 assert_contains "prjold hints config when unset" "HELPERS_SRC_OLD_DIR" "$prjold_err"
 
+# 6. helpers doctor reports core deps & config status
+doc_out="$(helpers doctor 2>&1 || true)"
+assert_contains "doctor shows header" "Shell Helpers Doctor" "$doc_out"
+assert_contains "doctor shows config OK" "[OK] $TMP_DIR/xdg-helpers/config.sh" "$doc_out"
+assert_contains "doctor checks git" "git" "$doc_out"
+
 SHELL_NAME="${ZSH_VERSION:+zsh}"
 SHELL_NAME="${SHELL_NAME:-bash}"
 printf 'test_config (%s): %d passed, %d failed\n' "$SHELL_NAME" "$PASS" "$FAIL"

@@ -70,6 +70,28 @@ _helpers_init() {
   # 3. Load optional user-defined modules (e.g. company/private helpers outside brew cellar)
   _helpers_source_dir "$cfg_dir/modules"
 
+  # 4. Register zsh completions if available (works both before and after compinit)
+  if [ -n "${ZSH_VERSION:-}" ] && [ -d "$HELPERS_DIR/completions" ]; then
+    case ":${FPATH:-}:" in
+      *":$HELPERS_DIR/completions:"*) ;;
+      *)
+        # shellcheck disable=SC2206
+        fpath=("$HELPERS_DIR/completions" $fpath)
+        ;;
+    esac
+    if command -v compdef >/dev/null 2>&1 || typeset -f compdef >/dev/null 2>&1; then
+      local comp_file comp_fn cmd_name
+      setopt localoptions nullglob
+      for comp_file in "$HELPERS_DIR"/completions/_*; do
+        [ -f "$comp_file" ] || continue
+        comp_fn="$(basename "$comp_file")"
+        cmd_name="${comp_fn#_}"
+        autoload -Uz "$comp_fn" 2>/dev/null || true
+        compdef "$comp_fn" "$cmd_name" 2>/dev/null || true
+      done
+    fi
+  fi
+
   if [ -d "$HELPERS_DIR/bin" ]; then
     case ":${PATH}:" in
       *":$HELPERS_DIR/bin:"*) ;;
@@ -135,8 +157,84 @@ helpers_list() {
     printf '[core]\n'
     printf '  %-22s %s\n' "helpers [filter]" "Show this overview (or filter by keyword)"
     printf '  %-22s %s\n' "helpers config [cmd]" "Manage local config (edit | init | path | show)"
+    printf '  %-22s %s\n' "helpers doctor" "Check config, paths, and required/optional tools"
     printf '  %-22s %s\n' "helpers reload" "Reload all helper modules and config"
   fi
+}
+
+_helpers_doctor_check_cmd() {
+  local cmd="$1"
+  local level="$2" # core | optional
+  local purpose="$3"
+  local hint="$4"
+  local path_found
+
+  if path_found="$(command -v "$cmd" 2>/dev/null)"; then
+    printf '  [OK]      %-24s %s (%s)\n' "$cmd" "$purpose" "$path_found"
+    return 0
+  elif [ "$level" = "core" ]; then
+    printf '  [MISSING] %-24s %s — install: %s\n' "$cmd" "$purpose" "$hint"
+    return 1
+  else
+    printf '  [opt]     %-24s %s — install: %s\n' "$cmd" "$purpose" "$hint"
+    return 0
+  fi
+}
+
+helpers_doctor() {
+  local cfg_file cfg_dir missing_core=0
+  cfg_dir="$(_helpers_config_dir)"
+  cfg_file="$(_helpers_config_file)"
+
+  printf 'Shell Helpers Doctor\n'
+  printf '====================\n'
+  printf '  Shell:          %s\n' "${ZSH_VERSION:+zsh $ZSH_VERSION}${BASH_VERSION:+bash $BASH_VERSION}"
+  printf '  HELPERS_DIR:    %s\n' "${HELPERS_DIR:-unset}"
+  if [ -f "$cfg_file" ]; then
+    printf '  Config:         [OK] %s\n' "$cfg_file"
+  else
+    printf '  Config:         [missing] %s (run: helpers config init)\n' "$cfg_file"
+  fi
+  if [ -d "$cfg_dir/modules" ]; then
+    printf '  User modules:   %s/modules\n' "$cfg_dir"
+  fi
+
+  printf '\nConfigured directories:\n'
+  local src_dir="${HELPERS_SRC_DIR:-$HOME/Src}"
+  local work_dir="${HELPERS_WORK_DIR:-$HOME/Work}"
+  printf '  %-24s %s (%s)\n' "HELPERS_SRC_DIR" "$src_dir" "$([ -d "$src_dir" ] && printf 'exists' || printf 'missing')"
+  printf '  %-24s %s (%s)\n' "HELPERS_WORK_DIR" "$work_dir" "$([ -d "$work_dir" ] && printf 'exists' || printf 'missing')"
+  if [ -n "${HELPERS_SRC_OLD_DIR:-}" ]; then
+    printf '  %-24s %s (%s)\n' "HELPERS_SRC_OLD_DIR" "$HELPERS_SRC_OLD_DIR" "$([ -d "$HELPERS_SRC_OLD_DIR" ] && printf 'exists' || printf 'missing')"
+  fi
+
+  printf '\nCore dependencies:\n'
+  _helpers_doctor_check_cmd git core "git / clone / worktrees" "brew install git" || missing_core=$((missing_core + 1))
+  _helpers_doctor_check_cmd fzf core "interactive pickers" "brew install fzf" || missing_core=$((missing_core + 1))
+  _helpers_doctor_check_cmd jq core "JSON parsing (gitlab, aws, k8s)" "brew install jq" || missing_core=$((missing_core + 1))
+  _helpers_doctor_check_cmd python3 optional "fast prj repo scan & URL decoding" "brew install python"
+
+  printf '\nModule tools (optional):\n'
+  _helpers_doctor_check_cmd glab optional "gitlab.sh (gl_token, gitlab2envs, gl_mr, gl_ci)" "brew install glab"
+  _helpers_doctor_check_cmd aws optional "aws.sh (awspsql, awstunnel, awsp)" "brew install awscli"
+  _helpers_doctor_check_cmd session-manager-plugin optional "aws.sh (awstunnel SSM port-forward)" "brew install --cask session-manager-plugin"
+  _helpers_doctor_check_cmd psql optional "aws.sh (awspsql PostgreSQL client)" "brew install libpq"
+  _helpers_doctor_check_cmd kubectl optional "k8s.sh (ksecret, klogs, kexec, kctx, kns)" "brew install kubernetes-cli"
+  _helpers_doctor_check_cmd terraform optional "terraform.sh (tf, tf_gl_init, tf_state)" "brew install terraform"
+  _helpers_doctor_check_cmd tofu optional "terraform.sh (otf, --tofu)" "brew install opentofu"
+  _helpers_doctor_check_cmd direnv optional "gitlab.sh (--direnv-allow)" "brew install direnv"
+  _helpers_doctor_check_cmd "${HELPERS_EDITOR:-code}" optional "projects.sh (prjcode, workcode)" "install editor CLI"
+
+  if [ -z "${HELPERS_AWSPSQL_USERS:-${AWSPSQL_USERS:-}}" ]; then
+    printf '\nTip: HELPERS_AWSPSQL_USERS is not set (configure via: helpers config).\n'
+  fi
+
+  if [ "$missing_core" -gt 0 ]; then
+    printf '\nResult: %d missing core dependency(ies).\n' "$missing_core"
+    return 1
+  fi
+  printf '\nResult: all core dependencies present.\n'
+  return 0
 }
 
 helpers_config() {
@@ -216,12 +314,16 @@ helpers() {
       shift
       helpers_config "$@"
       ;;
+    doctor)
+      shift
+      helpers_doctor "$@"
+      ;;
     list)
       shift
       helpers_list "$@"
       ;;
     -h|--help)
-      printf 'Usage: helpers [list [filter] | config [edit|init|path|show] | reload | <filter>]\n'
+      printf 'Usage: helpers [list [filter] | config [edit|init|path|show] | doctor | reload | <filter>]\n'
       ;;
     *)
       helpers_list "$@"

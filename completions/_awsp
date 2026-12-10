@@ -1,0 +1,20 @@
+#compdef awsp
+
+_awsp() {
+  local -a profiles
+  if (( $+commands[aws] )); then
+    profiles=(${(f)"$(aws configure list-profiles 2>/dev/null)"})
+  fi
+
+  _arguments -s \
+    '--sso[Verify session and auto-run aws sso login if expired]' \
+    '(-u --unset)'{-u,--unset}'[Unset AWS_PROFILE and AWS_REGION]' \
+    '(-h --help)'{-h,--help}'[Show help]' \
+    '1:AWS profile:->profile'
+
+  if [[ "$state" == "profile" ]] && (( ${#profiles} )); then
+    _describe 'AWS profile' profiles
+  fi
+}
+
+_awsp "$@"

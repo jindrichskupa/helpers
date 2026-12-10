@@ -20,6 +20,9 @@ jobs:
             bash -n "$f" && echo "bash ok  $f"
             zsh  -n "$f" && echo "zsh  ok  $f"
           done
+          for c in completions/_*; do
+            zsh -n "$c" && echo "zsh comp ok  $c"
+          done
       - name: Run shellcheck
         run: shellcheck init.sh config.example.sh lib/*.sh modules/*.sh
       - name: Validate Homebrew formula syntax

@@ -1,0 +1,27 @@
+#compdef gl_mr
+
+_gl_mr() {
+  local -a subcmds
+  subcmds=(
+    'checkout:Pick an open MR via fzf and check it out locally'
+    'view:Pick an MR via fzf and print its details'
+    'web:Pick an MR via fzf and open it in the browser'
+    'new:Create a new MR for the current branch'
+    'ls:List merge requests'
+  )
+
+  _arguments -s \
+    '1: :->subcmd' \
+    '(-a --all)'{-a,--all}'[Include closed and merged MRs]' \
+    '--mine[Only MRs authored by @me]' \
+    '--review[Only MRs where @me is reviewer]' \
+    '(-w --web)'{-w,--web}'[Open selected MR in browser]' \
+    '(-R --repo)'{-R,--repo}'[Target another GitLab repository]:repo:' \
+    '(-h --help)'{-h,--help}'[Show help]'
+
+  if [[ "$state" == "subcmd" ]]; then
+    _describe 'gl_mr action' subcmds
+  fi
+}
+
+_gl_mr "$@"

@@ -1,0 +1,12 @@
+#compdef kns
+
+_kns() {
+  local -a namespaces
+  if (( $+commands[kubectl] )); then
+    namespaces=(${(f)"$(kubectl get namespaces -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null)"})
+  fi
+  namespaces+=('-')
+  _describe 'kubernetes namespace' namespaces
+}
+
+_kns "$@"

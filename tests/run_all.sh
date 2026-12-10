@@ -15,6 +15,14 @@ if command -v ruby >/dev/null 2>&1 && [ -f "$REPO_ROOT/packaging/homebrew/helper
   ruby -c "$REPO_ROOT/packaging/homebrew/helpers.rb"
 fi
 
+if command -v zsh >/dev/null 2>&1 && [ -d "$REPO_ROOT/completions" ]; then
+  echo "==> zsh -n completions/_*"
+  for c in "$REPO_ROOT"/completions/_*; do
+    [ -f "$c" ] || continue
+    zsh -n "$c"
+  done
+fi
+
 ISOLATED_CFG="$(mktemp -d)"
 trap 'rm -rf -- "$ISOLATED_CFG"' EXIT
 

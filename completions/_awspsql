@@ -1,0 +1,37 @@
+#compdef awspsql
+
+_awspsql_profiles() {
+  local -a profiles
+  if (( $+commands[aws] )); then
+    profiles=(${(f)"$(aws configure list-profiles 2>/dev/null)"})
+  fi
+  (( ${#profiles} )) && _describe 'AWS profile' profiles
+}
+
+_awspsql_users() {
+  local -a users
+  local raw="${HELPERS_AWSPSQL_USERS:-${AWSPSQL_USERS:-}}"
+  if [[ -n "$raw" ]]; then
+    users=(${(s.:.)raw})
+    _describe 'PostgreSQL IAM user' users
+  fi
+}
+
+_awspsql() {
+  _arguments -s \
+    '(-p --profile)'{-p,--profile}'[AWS profile]:profile:_awspsql_profiles' \
+    '(-r --region)'{-r,--region}'[AWS region]:region:' \
+    '(-u --user)'{-u,--user}'[PostgreSQL IAM username]:user:_awspsql_users' \
+    '(-d --db --dbname)'{-d,--db,--dbname}'[Database name]:dbname:' \
+    '(-H --host)'{-H,--host}'[RDS endpoint hostname]:host:' \
+    '(-P --port)'{-P,--port}'[RDS port]:port:' \
+    '(-l --local)'{-l,--local}'[Connect via localhost tunnel port]:port:' \
+    '--direct[Connect directly to RDS endpoint]' \
+    '(-t --token-only)'{-t,--token-only}'[Print IAM auth token to stdout and exit]' \
+    '--sso[Auto-run aws sso login if session expired]' \
+    '--no-sso-check[Skip pre-flight STS check]' \
+    '--all-engines[Include non-PostgreSQL RDS endpoints]' \
+    '(-h --help)'{-h,--help}'[Show help]'
+}
+
+_awspsql "$@"
