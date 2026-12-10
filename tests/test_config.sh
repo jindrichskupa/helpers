@@ -46,7 +46,7 @@ assert_eq "helpers config path" "$TMP_DIR/xdg-helpers/config.sh" "$(helpers conf
 # 2. helpers config init creates config.sh from template with 0600 perms
 helpers config init >/dev/null 2>&1
 assert_eq "config.sh created" "1" "$([ -f "$TMP_DIR/xdg-helpers/config.sh" ] && echo 1 || echo 0)"
-perms="$(stat -f '%Lp' "$TMP_DIR/xdg-helpers/config.sh" 2>/dev/null || stat -c '%a' "$TMP_DIR/xdg-helpers/config.sh")"
+perms="$(stat -c '%a' "$TMP_DIR/xdg-helpers/config.sh" 2>/dev/null || stat -f '%Lp' "$TMP_DIR/xdg-helpers/config.sh")"
 assert_eq "config.sh mode 600" "600" "$perms"
 
 # 3. Custom settings in config.sh + custom user module load on helpers reload

@@ -252,7 +252,7 @@ assert_eq "env does not add GITLAB_TOKEN for tf-state" "0" "$(grep -c '^GITLAB_T
 # Fresh .env file gets 0600 perms
 FRESH_ENV="$TMP_DIR/.env.fresh"
 gl_token --host gitlab.com --mode oauth --var TF_PASSWORD --env "$FRESH_ENV" --quiet
-perms="$(stat -f '%Lp' "$FRESH_ENV" 2>/dev/null || stat -c '%a' "$FRESH_ENV")"
+perms="$(stat -c '%a' "$FRESH_ENV" 2>/dev/null || stat -f '%Lp' "$FRESH_ENV")"
 assert_eq "fresh env file mode 600" "600" "$perms"
 assert_eq "fresh env file content" "TF_PASSWORD=gloas-oauth-token-gitlab.com" "$(cat "$FRESH_ENV")"
 
@@ -316,7 +316,7 @@ assert_eq "gitlab2envs loads * var" "from-star" "$SHARED_VAR"
 assert_eq "gitlab2envs scope overrides *" "prod-val" "$OVERRIDE_ME"
 assert_eq "gitlab2envs safe quotes special chars" "a \$b 'c' \"d\"" "$SPECIAL_CHARS"
 assert_eq "gitlab2envs skips other scope" "" "${STAGING_ONLY:-}"
-g2e_perms="$(stat -f '%Lp' "$G2E_FILE" 2>/dev/null || stat -c '%a' "$G2E_FILE")"
+g2e_perms="$(stat -c '%a' "$G2E_FILE" 2>/dev/null || stat -f '%Lp' "$G2E_FILE")"
 assert_eq "gitlab2envs file mode 600" "600" "$g2e_perms"
 
 # 18. tf_gl_init resolves project ID, builds backend-config flags, and runs inside gl_token exec
