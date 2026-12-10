@@ -1,0 +1,10 @@
+stages:
+  - test
+
+test:shell:
+  stage: test
+  image: alpine:3.21
+  before_script:
+    - apk add --no-cache bash zsh git jq python3 shellcheck fzf coreutils findutils
+  script:
+    - ./tests/run_all.sh

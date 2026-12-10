@@ -1,0 +1,14 @@
+# Environment and secret files
+.env
+.env.*
+!.env.example
+.envrc
+.envrc.local
+
+# Local overrides
+*.local.sh
+
+# OS / editor noise
+.DS_Store
+*.swp
+*~
