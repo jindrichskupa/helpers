@@ -6,6 +6,23 @@
 #   # Or from a git clone:
 #   source "/path/to/helpers/init.sh"
 
+_helpers_resolve_init_file() {
+  if [ -n "${ZSH_VERSION:-}" ]; then
+    # :a normalizes to an absolute path WITHOUT resolving symlinks (e.g. keeps
+    # /opt/homebrew/opt/helpers/init.sh stable across `brew upgrade`).
+    # shellcheck disable=SC2296,SC2298
+    printf '%s\n' "${${(%):-%x}:a}"
+  elif [ -n "${BASH_VERSION:-}" ]; then
+    local src="${BASH_SOURCE[0]}"
+    local dir
+    dir="$(cd -- "$(dirname -- "$src")" >/dev/null 2>&1 && pwd -L)" || return 1
+    printf '%s/%s\n' "${dir%/}" "$(basename -- "$src")"
+  else
+    printf 'helpers: unsupported shell (requires bash or zsh)\n' >&2
+    return 1
+  fi
+}
+
 _helpers_resolve_dir() {
   if [ -n "${ZSH_VERSION:-}" ]; then
     # shellcheck disable=SC2296,SC2298
@@ -46,10 +63,12 @@ _helpers_source_dir() {
 }
 
 _helpers_init() {
-  local root cfg_dir cfg_file
+  local root init_file cfg_dir cfg_file
   root="$(_helpers_resolve_dir)" || return 1
+  init_file="$(_helpers_resolve_init_file)" || return 1
 
   export HELPERS_DIR="$root"
+  _HELPERS_INIT_FILE="$init_file"
   cfg_dir="$(_helpers_config_dir)"
   cfg_file="$(_helpers_config_file)"
 
@@ -101,12 +120,17 @@ _helpers_init() {
 }
 
 helpers_reload() {
-  if [ -z "${HELPERS_DIR:-}" ] || [ ! -f "$HELPERS_DIR/init.sh" ]; then
-    printf 'helpers: HELPERS_DIR is not set\n' >&2
+  local target=""
+  if [ -n "${_HELPERS_INIT_FILE:-}" ] && [ -f "$_HELPERS_INIT_FILE" ]; then
+    target="$_HELPERS_INIT_FILE"
+  elif [ -n "${HELPERS_DIR:-}" ] && [ -f "$HELPERS_DIR/init.sh" ]; then
+    target="$HELPERS_DIR/init.sh"
+  else
+    printf 'helpers: could not locate init.sh to reload (HELPERS_DIR=%s)\n' "${HELPERS_DIR:-unset}" >&2
     return 1
   fi
   # shellcheck source=/dev/null
-  . "$HELPERS_DIR/init.sh"
+  . "$target"
 }
 
 _helpers_list_from_dir() {

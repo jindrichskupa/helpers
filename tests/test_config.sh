@@ -98,6 +98,25 @@ assert_contains "doctor shows header" "Shell Helpers Doctor" "$doc_out"
 assert_contains "doctor shows config OK" "[OK] $TMP_DIR/xdg-helpers/config.sh" "$doc_out"
 assert_contains "doctor checks git" "git" "$doc_out"
 
+# 7. helpers reload follows updated symlink (simulating `brew upgrade helpers`)
+BREW_SIM="$TMP_DIR/brew-sim"
+mkdir -p "$BREW_SIM/Cellar/0.1.0" "$BREW_SIM/Cellar/0.2.0" "$BREW_SIM/opt"
+cp -R "$REPO_ROOT/init.sh" "$REPO_ROOT/config.example.sh" "$REPO_ROOT/lib" "$REPO_ROOT/modules" "$BREW_SIM/Cellar/0.1.0/"
+cp -R "$REPO_ROOT/init.sh" "$REPO_ROOT/config.example.sh" "$REPO_ROOT/lib" "$REPO_ROOT/modules" "$BREW_SIM/Cellar/0.2.0/"
+ln -s "$BREW_SIM/Cellar/0.1.0" "$BREW_SIM/opt/helpers"
+
+# shellcheck source=/dev/null
+. "$BREW_SIM/opt/helpers/init.sh"
+assert_eq "brew sim initial HELPERS_DIR" "$(cd "$BREW_SIM/Cellar/0.1.0" && pwd -P)" "$HELPERS_DIR"
+
+# Simulate brew upgrade: repoint symlink to 0.2.0 and remove 0.1.0
+rm -f "$BREW_SIM/opt/helpers"
+ln -s "$BREW_SIM/Cellar/0.2.0" "$BREW_SIM/opt/helpers"
+rm -rf "$BREW_SIM/Cellar/0.1.0"
+
+helpers reload
+assert_eq "helpers reload followed symlink to 0.2.0" "$(cd "$BREW_SIM/Cellar/0.2.0" && pwd -P)" "$HELPERS_DIR"
+
 SHELL_NAME="${ZSH_VERSION:+zsh}"
 SHELL_NAME="${SHELL_NAME:-bash}"
 printf 'test_config (%s): %d passed, %d failed\n' "$SHELL_NAME" "$PASS" "$FAIL"
