@@ -241,9 +241,11 @@ helpers_doctor() {
   printf '\nModule tools (optional):\n'
   _helpers_doctor_check_cmd glab optional "gitlab.sh (gl_token, gitlab2envs, gl_mr, gl_ci)" "brew install glab"
   _helpers_doctor_check_cmd aws optional "aws.sh (awspsql, awstunnel, awsp)" "brew install awscli"
+  _helpers_doctor_check_cmd creds optional "aws.sh (creds_login / AWS Credential Daemon)" "install credsd"
   _helpers_doctor_check_cmd session-manager-plugin optional "aws.sh (awstunnel SSM port-forward)" "brew install --cask session-manager-plugin"
   _helpers_doctor_check_cmd psql optional "aws.sh (awspsql PostgreSQL client)" "brew install libpq"
-  _helpers_doctor_check_cmd kubectl optional "k8s.sh (ksecret, klogs, kexec, kctx, kns)" "brew install kubernetes-cli"
+  _helpers_doctor_check_cmd kubectl optional "k8s.sh (ksecret, klogs, kexec, kctx, kns, kpf, kevents)" "brew install kubernetes-cli"
+  _helpers_doctor_check_cmd openssl optional "dev.sh (tls_cert)" "brew install openssl"
   _helpers_doctor_check_cmd terraform optional "terraform.sh (tf, tf_gl_init, tf_state)" "brew install terraform"
   _helpers_doctor_check_cmd tofu optional "terraform.sh (otf, --tofu)" "brew install opentofu"
   _helpers_doctor_check_cmd direnv optional "gitlab.sh (--direnv-allow)" "brew install direnv"

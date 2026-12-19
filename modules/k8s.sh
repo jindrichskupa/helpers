@@ -6,6 +6,8 @@
 # @cmd kexec - Pick a Pod (+ container) via fzf and open an interactive shell
 # @cmd kctx - Switch kubectl context via fzf (`kctx -` switches back)
 # @cmd kns - Switch default namespace of current kubectl context via fzf (`kns -` switches back)
+# @cmd kpf - Interactive kubectl port-forward via fzf (Service or Pod + port)
+# @cmd kevents - Show Kubernetes events sorted chronologically (optional --warnings / --watch)
 
 _k8s_pick_pod() {
   local ns="$1"
@@ -550,4 +552,278 @@ kns() {
     return 0
   fi
   return 1
+}
+
+_kpf_usage() {
+  cat <<'EOF'
+Usage:
+  kpf [options] [query]
+
+Interactively picks a Kubernetes Service or Pod port via fzf and runs
+`kubectl port-forward`. Privileged remote ports (<1024) automatically map to
+`10000 + port` locally unless `--local-port` is specified.
+
+Options:
+  -n, --namespace <ns>    Target namespace (default: current context namespace)
+  -A, --all-namespaces    List services & pods across all namespaces
+      --services          Only list Services
+      --pods              Only list Pods
+  -l, --local-port <port> Explicit local port (default: remote port, or 10000+port if <1024)
+      --address <addr>    Bind address (default: 127.0.0.1)
+  -h, --help              Show this help
+
+Examples:
+  kpf                     # Pick Service or Pod port in current namespace
+  kpf -A api              # Search across all namespaces for `api`
+  kpf -l 15432 postgres   # Forward to localhost:15432
+EOF
+}
+
+kpf() {
+  _helpers_require_cmd kubectl || return 1
+  _helpers_require_cmd jq || return 1
+  _helpers_require_cmd fzf || return 1
+
+  local ns=""
+  local all_ns=0
+  local kind_filter="both" # both | svc | pod
+  local local_port=""
+  local bind_addr="127.0.0.1"
+  local query=""
+
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -h|--help)
+        _kpf_usage
+        return 0
+        ;;
+      -n|--namespace)
+        [ $# -ge 2 ] || { _helpers_log_error "missing value for $1"; return 1; }
+        ns="$2"
+        shift 2
+        ;;
+      --namespace=*)
+        ns="${1#*=}"
+        shift
+        ;;
+      -A|--all-namespaces)
+        all_ns=1
+        shift
+        ;;
+      --services|--svc)
+        kind_filter="svc"
+        shift
+        ;;
+      --pods|--pod)
+        kind_filter="pod"
+        shift
+        ;;
+      -l|--local-port)
+        [ $# -ge 2 ] || { _helpers_log_error "missing value for $1"; return 1; }
+        local_port="$2"
+        shift 2
+        ;;
+      --local-port=*)
+        local_port="${1#*=}"
+        shift
+        ;;
+      --address)
+        [ $# -ge 2 ] || { _helpers_log_error "missing value for $1"; return 1; }
+        bind_addr="$2"
+        shift 2
+        ;;
+      --address=*)
+        bind_addr="${1#*=}"
+        shift
+        ;;
+      -*)
+        _helpers_log_error "unknown option: $1 (try: kpf --help)"
+        return 1
+        ;;
+      *)
+        query="${query:+${query} }$1"
+        shift
+        ;;
+    esac
+  done
+
+  local resources="svc,pods"
+  [ "$kind_filter" = "svc" ] && resources="svc"
+  [ "$kind_filter" = "pod" ] && resources="pods"
+
+  local raw_json
+  if [ "$all_ns" -eq 1 ]; then
+    raw_json="$(kubectl get "$resources" -A -o json 2>&1)" || {
+      _helpers_log_error "kubectl get $resources -A failed"
+      printf '%s\n' "$raw_json" >&2
+      return 1
+    }
+  elif [ -n "$ns" ]; then
+    raw_json="$(kubectl get "$resources" -n "$ns" -o json 2>&1)" || {
+      _helpers_log_error "kubectl get $resources -n $ns failed"
+      printf '%s\n' "$raw_json" >&2
+      return 1
+    }
+  else
+    raw_json="$(kubectl get "$resources" -o json 2>&1)" || {
+      _helpers_log_error "kubectl get $resources failed"
+      printf '%s\n' "$raw_json" >&2
+      return 1
+    }
+  fi
+
+  # Emit tab-separated: ns \t target(svc/name or pod/name) \t port \t display
+  local rows
+  rows="$(printf '%s' "$raw_json" | jq -r '
+    .items // [] | .[] |
+    if .kind == "Service" then
+      .metadata.namespace as $ns |
+      .metadata.name as $name |
+      (.spec.ports // [])[] |
+      "\($ns)\tsvc/\($name)\t\(.port)\t[svc]  \($name):\(.port)  (\(.name // .protocol // "tcp"))"
+    elif .kind == "Pod" then
+      .metadata.namespace as $ns |
+      .metadata.name as $name |
+      (.spec.containers // [])[] |
+      .name as $cname |
+      (.ports // [])[] |
+      "\($ns)\tpod/\($name)\t\(.containerPort)\t[pod]  \($name):\(.containerPort)  (\($cname)/\(.name // .protocol // "tcp"))"
+    else empty end
+  ' 2>/dev/null)"
+
+  if [ -z "$rows" ]; then
+    _helpers_log_warn "no services or pods with exposed ports found"
+    return 1
+  fi
+
+  local with_nth="4"
+  [ "$all_ns" -eq 1 ] && with_nth="1,4"
+
+  local selected
+  selected="$(
+    printf '%s\n' "$rows" | fzf \
+      --prompt="Port-forward> " \
+      --query="$query" \
+      --select-1 \
+      --exit-0 \
+      --delimiter='\t' \
+      --with-nth="$with_nth" \
+      --height=60% \
+      --layout=reverse
+  )" || return 0
+  [ -n "$selected" ] || return 0
+
+  local target_ns target_obj remote_port
+  target_ns="$(printf '%s' "$selected" | awk -F'\t' '{print $1}')"
+  target_obj="$(printf '%s' "$selected" | awk -F'\t' '{print $2}')"
+  remote_port="$(printf '%s' "$selected" | awk -F'\t' '{print $3}')"
+
+  if [ -z "$local_port" ]; then
+    if [ "$remote_port" -lt 1024 ] 2>/dev/null; then
+      local_port="$((10000 + remote_port))"
+    else
+      local_port="$remote_port"
+    fi
+  fi
+
+  _helpers_log_ok "Forwarding ${bind_addr}:${local_port} -> ${target_ns}/${target_obj}:${remote_port}"
+  kubectl port-forward -n "$target_ns" --address "$bind_addr" "$target_obj" "${local_port}:${remote_port}"
+}
+
+_kevents_usage() {
+  cat <<'EOF'
+Usage:
+  kevents [options]
+
+Displays Kubernetes events sorted chronologically (newest at bottom).
+
+Options:
+  -n, --namespace <ns>  Target namespace (default: current context namespace)
+  -A, --all-namespaces  Show events across all namespaces
+  -W, --warnings        Show only Warning events
+  -w, --watch           Stream new events continuously
+      --tail <N>        Limit output to last N events (default: 40; 0 = all)
+  -h, --help            Show this help
+EOF
+}
+
+kevents() {
+  _helpers_require_cmd kubectl || return 1
+
+  local ns=""
+  local all_ns=0
+  local warnings_only=0
+  local watch_mode=0
+  local tail_n="40"
+
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -h|--help)
+        _kevents_usage
+        return 0
+        ;;
+      -n|--namespace)
+        [ $# -ge 2 ] || { _helpers_log_error "missing value for $1"; return 1; }
+        ns="$2"
+        shift 2
+        ;;
+      --namespace=*)
+        ns="${1#*=}"
+        shift
+        ;;
+      -A|--all-namespaces)
+        all_ns=1
+        shift
+        ;;
+      -W|--warnings)
+        warnings_only=1
+        shift
+        ;;
+      -w|--watch)
+        watch_mode=1
+        shift
+        ;;
+      --tail)
+        [ $# -ge 2 ] || { _helpers_log_error "missing value for $1"; return 1; }
+        tail_n="$2"
+        shift 2
+        ;;
+      --tail=*)
+        tail_n="${1#*=}"
+        shift
+        ;;
+      *)
+        _helpers_log_error "unknown option: $1 (try: kevents --help)"
+        return 1
+        ;;
+    esac
+  done
+
+  set -- get events --sort-by=.lastTimestamp
+  if [ "$all_ns" -eq 1 ]; then
+    set -- "$@" -A
+  elif [ -n "$ns" ]; then
+    set -- "$@" -n "$ns"
+  fi
+  [ "$warnings_only" -eq 1 ] && set -- "$@" --field-selector=type=Warning
+
+  if [ "$watch_mode" -eq 1 ]; then
+    kubectl "$@" -w
+    return $?
+  fi
+
+  local out
+  if ! out="$(kubectl "$@" 2>&1)"; then
+    _helpers_log_error "kubectl $* failed"
+    printf '%s\n' "$out" >&2
+    return 1
+  fi
+
+  if [ "$tail_n" = "0" ]; then
+    printf '%s\n' "$out"
+  else
+    # Keep header line + last N event lines
+    printf '%s\n' "$out" | head -n 1
+    printf '%s\n' "$out" | tail -n +2 | tail -n "$tail_n"
+  fi
 }

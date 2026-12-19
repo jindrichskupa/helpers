@@ -61,7 +61,18 @@ case "$cmd" in
       namespaces)
         printf 'default\napp\nkube-system\n'
         ;;
+      svc,pods|svc)
+        printf '{"items":[{"kind":"Service","metadata":{"namespace":"app","name":"web-svc"},"spec":{"ports":[{"name":"http","port":80,"protocol":"TCP"}]}}]}\n'
+        ;;
+      events)
+        printf 'LAST SEEN   TYPE      REASON     OBJECT       MESSAGE\n'
+        printf '5m          Normal    Scheduled  pod/api-1    ok\n'
+        printf '1m          Warning   BackOff    pod/api-1    crash\n'
+        ;;
     esac
+    ;;
+  port-forward)
+    printf 'PF:%s\n' "$*" > "${MOCK_K8S_LOG:?}"
     ;;
   logs)
     printf 'LOGS:%s\n' "$*" > "${MOCK_K8S_LOG:?}"
@@ -131,6 +142,18 @@ kns app >/dev/null 2>&1
 assert_eq "kns switched to app" "app" "$(cat "$NS_FILE")"
 kns - >/dev/null 2>&1
 assert_eq "kns - switched back to default" "default" "$(cat "$NS_FILE")"
+
+# 6. kpf maps privileged port 80 -> 10080 automatically, respects explicit --local-port
+kpf -n app >/dev/null 2>&1
+assert_eq "kpf auto-offsets port 80 to 10080" "PF:-n app --address 127.0.0.1 svc/web-svc 10080:80" "$(cat "$MOCK_K8S_LOG")"
+
+kpf -n app --local-port 8080 >/dev/null 2>&1
+assert_eq "kpf explicit local port" "PF:-n app --address 127.0.0.1 svc/web-svc 8080:80" "$(cat "$MOCK_K8S_LOG")"
+
+# 7. kevents shows header + tail events
+ev_out="$(kevents -n app --tail 1)"
+assert_contains "kevents keeps header" "LAST SEEN" "$ev_out"
+assert_contains "kevents keeps newest event" "BackOff" "$ev_out"
 
 SHELL_NAME="${ZSH_VERSION:+zsh}"
 SHELL_NAME="${SHELL_NAME:-bash}"

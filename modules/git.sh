@@ -5,6 +5,7 @@
 # @cmd precommit - Run .git/hooks/pre-commit from repository root
 # @cmd git_clean_branches - Interactively delete merged / [gone] local branches (and their worktrees)
 # @cmd git_clean_worktrees - Interactively remove linked git worktrees (current repo or --all in ~/Src)
+# @cmd git_release - Show commits since last tag, compute next semver, tag & push
 # @cmd gwt - Manage git worktrees via fzf (switch, add, list, clean)
 # @cmd gwt_clean - Alias for git_clean_worktrees
 
@@ -958,5 +959,238 @@ EOF
   elif [ -n "$target" ]; then
     _helpers_log_warn "Worktree directory missing on disk: $target (run: git_clean_worktrees --prune-only)"
     return 1
+  fi
+}
+
+_git_release_usage() {
+  cat <<'EOF'
+Usage:
+  git_release [patch|minor|major|vX.Y.Z] [options]
+
+Shows commits since the latest semver tag (`vX.Y.Z`), computes the next tag,
+creates an annotated tag, and pushes it to the remote.
+
+Arguments:
+  patch          (default) Bump patch version (v0.2.1 -> v0.2.2; v0.1.0 if no tags)
+  minor          Bump minor version (v0.2.1 -> v0.3.0)
+  major          Bump major version (v0.2.1 -> v1.0.0)
+  vX.Y.Z | X.Y.Z Explicit target version tag
+
+Options:
+  -r, --remote <name>   Remote to fetch/push tags (default: origin)
+  -m, --message <msg>   Annotated tag message (default: <tag>)
+      --no-push         Create tag locally without pushing
+      --allow-dirty     Skip clean working tree check
+      --allow-branch    Allow tagging from branches other than main/master
+  -n, --dry-run         Preview commits and next tag without creating/pushing
+  -y, --yes             Skip confirmation prompt
+  -h, --help            Show this help
+
+Examples:
+  git_release               # Bump patch (e.g. v0.2.1 -> v0.2.2) with confirmation
+  git_release minor         # Bump minor (e.g. v0.2.1 -> v0.3.0)
+  git_release v1.0.0 -n     # Dry-run explicit version
+EOF
+}
+
+_git_bump_semver() {
+  local last_tag="$1"
+  local bump="$2"
+
+  case "$bump" in
+    v[0-9]*.[0-9]*.[0-9]*)
+      printf '%s\n' "$bump"
+      return 0
+      ;;
+    [0-9]*.[0-9]*.[0-9]*)
+      printf 'v%s\n' "$bump"
+      return 0
+      ;;
+  esac
+
+  if [ -z "$last_tag" ]; then
+    case "$bump" in
+      major) printf 'v1.0.0\n' ;;
+      minor|patch) printf 'v0.1.0\n' ;;
+      *) return 1 ;;
+    esac
+    return 0
+  fi
+
+  local ver="${last_tag#v}"
+  local major minor patch
+  major="${ver%%.*}"
+  ver="${ver#*.}"
+  minor="${ver%%.*}"
+  patch="${ver#*.}"
+  # Strip any pre-release suffix like -rc.1 from patch
+  patch="${patch%%-*}"
+
+  case "${major}:${minor}:${patch}" in
+    *[!0-9:]*) return 1 ;;
+  esac
+
+  case "$bump" in
+    major) printf 'v%d.0.0\n' "$((major + 1))" ;;
+    minor) printf 'v%d.%d.0\n' "$major" "$((minor + 1))" ;;
+    patch) printf 'v%d.%d.%d\n' "$major" "$minor" "$((patch + 1))" ;;
+    *) return 1 ;;
+  esac
+}
+
+git_release() {
+  _helpers_require_cmd git || return 1
+
+  local bump="patch"
+  local bump_set=0
+  local remote="origin"
+  local message=""
+  local do_push=1
+  local allow_dirty=0
+  local allow_branch=0
+  local dry_run=0
+  local auto_yes=0
+
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -h|--help)
+        _git_release_usage
+        return 0
+        ;;
+      -r|--remote)
+        [ $# -ge 2 ] || { _helpers_log_error "missing value for $1"; return 1; }
+        remote="$2"
+        shift 2
+        ;;
+      --remote=*)
+        remote="${1#*=}"
+        shift
+        ;;
+      -m|--message)
+        [ $# -ge 2 ] || { _helpers_log_error "missing value for $1"; return 1; }
+        message="$2"
+        shift 2
+        ;;
+      --message=*)
+        message="${1#*=}"
+        shift
+        ;;
+      --no-push)
+        do_push=0
+        shift
+        ;;
+      --allow-dirty)
+        allow_dirty=1
+        shift
+        ;;
+      --allow-branch)
+        allow_branch=1
+        shift
+        ;;
+      -n|--dry-run)
+        dry_run=1
+        shift
+        ;;
+      -y|--yes)
+        auto_yes=1
+        shift
+        ;;
+      -*)
+        _helpers_log_error "unknown option: $1 (try: git_release --help)"
+        return 1
+        ;;
+      *)
+        if [ "$bump_set" -eq 0 ]; then
+          bump="$1"
+          bump_set=1
+          shift
+        else
+          _helpers_log_error "unexpected argument: $1"
+          return 1
+        fi
+        ;;
+    esac
+  done
+
+  if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    _helpers_log_error "not inside a Git repository"
+    return 1
+  fi
+
+  local branch
+  branch="$(git symbolic-ref --short HEAD 2>/dev/null || true)"
+  if [ "$allow_branch" -ne 1 ] && [ "$branch" != "main" ] && [ "$branch" != "master" ]; then
+    _helpers_log_error "current branch is '${branch:-detached}' (expected main/master; pass --allow-branch to override)"
+    return 1
+  fi
+
+  if [ "$allow_dirty" -ne 1 ] && [ -n "$(git status --porcelain 2>/dev/null)" ]; then
+    _helpers_log_error "working tree has uncommitted changes (commit/stash or pass --allow-dirty)"
+    return 1
+  fi
+
+  if [ "$do_push" -eq 1 ] && git remote get-url "$remote" >/dev/null 2>&1; then
+    git fetch --tags "$remote" >/dev/null 2>&1 || true
+  fi
+
+  local last_tag next_tag
+  last_tag="$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1)"
+
+  if ! next_tag="$(_git_bump_semver "$last_tag" "$bump")"; then
+    _helpers_log_error "invalid release bump/version: '$bump' (expected patch, minor, major, or vX.Y.Z)"
+    return 1
+  fi
+
+  if git rev-parse -q --verify "refs/tags/${next_tag}" >/dev/null 2>&1; then
+    _helpers_log_error "tag '${next_tag}' already exists"
+    return 1
+  fi
+
+  local log_range commits commit_count
+  if [ -n "$last_tag" ]; then
+    log_range="${last_tag}..HEAD"
+  else
+    log_range="HEAD"
+  fi
+  commits="$(git log --oneline "$log_range" 2>/dev/null || true)"
+  if [ -n "$commits" ]; then
+    commit_count="$(printf '%s\n' "$commits" | wc -l | tr -d '[:space:]')"
+  else
+    commit_count="0"
+  fi
+
+  printf 'Branch:    %s\n' "${branch:-detached}" >&2
+  printf 'Last tag:  %s\n' "${last_tag:-none}" >&2
+  printf 'Next tag:  %s\n' "$next_tag" >&2
+  printf 'Commits:   %s\n' "$commit_count" >&2
+  if [ -n "$commits" ]; then
+    printf '\nChanges since %s:\n' "${last_tag:-start}" >&2
+    printf '%s\n' "$commits" | sed 's/^/  /' >&2
+  else
+    _helpers_log_warn "No new commits since ${last_tag:-start}."
+  fi
+
+  if [ "$dry_run" -eq 1 ]; then
+    _helpers_log_info "[dry-run] Would create tag '${next_tag}'$([ "$do_push" -eq 1 ] && printf ' and push to %s' "$remote")."
+    return 0
+  fi
+
+  if [ "$auto_yes" -ne 1 ]; then
+    printf '\nCreate%s tag %s? [y/N] ' "$([ "$do_push" -eq 1 ] && printf ' and push to %s' "$remote")" "$next_tag" >&2
+    local reply=""
+    read -r reply || return 0
+    case "$reply" in
+      y|Y|yes|YES) ;;
+      *) _helpers_log_info "Aborted."; return 0 ;;
+    esac
+  fi
+
+  message="${message:-$next_tag}"
+  git tag -a "$next_tag" -m "$message" || return 1
+  _helpers_log_ok "Created annotated tag ${next_tag}"
+
+  if [ "$do_push" -eq 1 ]; then
+    git push "$remote" "$next_tag" || return 1
+    _helpers_log_ok "Pushed ${next_tag} to ${remote}"
   fi
 }

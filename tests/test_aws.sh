@@ -153,6 +153,36 @@ assert_contains "awstunnel port forward doc" "AWS-StartPortForwardingSessionToRe
 assert_contains "awstunnel local port 15432" '"localPortNumber":["15432"]' "$ssm_log"
 assert_contains "awstunnel remote host" 'pg-main.abc.eu-central-1.rds.amazonaws.com' "$ssm_log"
 
+# 6. creds_login lists expired credentials first and runs `creds login --credential <name>`
+cat > "$TMP_DIR/bin/creds" <<'EOF'
+#!/usr/bin/env bash
+set -eu
+while [ "${1:-}" = "-q" ]; do shift; done
+cmd="${1:-}"; shift || true
+case "$cmd" in
+  list)
+    printf '[{"name":"alpha-ok","status":"valid","provider":"aws-idc-sso","expires_at":"2026-12-20T00:00:00Z"},{"name":"zeta-exp","status":"expired","provider":"aws-idc-sso","expires_at":"2026-12-18T00:00:00Z"}]\n'
+    ;;
+  login)
+    printf 'LOGIN:%s\n' "$*" >> "${MOCK_CREDS_LOG:?}"
+    ;;
+esac
+EOF
+chmod +x "$TMP_DIR/bin/creds"
+export MOCK_CREDS_LOG="$TMP_DIR/creds.log"
+: > "$MOCK_CREDS_LOG"
+
+ls_first="$(creds_login --ls | sed -n '2p')"
+assert_contains "creds_login sorts expired first" "zeta-exp" "$ls_first"
+
+creds_login --all-expired >/dev/null 2>&1
+creds_log="$(cat "$MOCK_CREDS_LOG")"
+assert_contains "creds_login --all-expired logs in zeta-exp" "LOGIN:--credential zeta-exp" "$creds_log"
+case "$creds_log" in
+  *"alpha-ok"*) FAIL=$((FAIL + 1)); printf 'FAIL [creds_login skips valid]: logged into alpha-ok\n' >&2 ;;
+  *) PASS=$((PASS + 1)) ;;
+esac
+
 SHELL_NAME="${ZSH_VERSION:+zsh}"
 SHELL_NAME="${SHELL_NAME:-bash}"
 printf 'test_aws (%s): %d passed, %d failed\n' "$SHELL_NAME" "$PASS" "$FAIL"

@@ -1,0 +1,21 @@
+#compdef creds_login
+
+_creds_login_names() {
+  local -a names
+  if (( $+commands[creds] && $+commands[jq] )); then
+    names=(${(f)"$(creds -q list --format json 2>/dev/null | jq -r '(if type == "array" then . else (.credentials // []) end) | .[] | (.name // .credential // .id // empty)' 2>/dev/null)"})
+  fi
+  (( ${#names} )) && _describe 'credsd credential' names
+}
+
+_creds_login() {
+  _arguments -s \
+    '(-e --expired)'{-e,--expired}'[Only show expired / unauthenticated credentials]' \
+    '(-a --all-expired)'{-a,--all-expired}'[Run creds login for every expired credential]' \
+    '(-t --tag)'{-t,--tag}'[Filter credentials by tag]:tag:' \
+    '(-l --ls --list)'{-l,--ls,--list}'[Show status table without logging in]' \
+    '(-h --help)'{-h,--help}'[Show help]' \
+    '1:credential:_creds_login_names'
+}
+
+_creds_login "$@"

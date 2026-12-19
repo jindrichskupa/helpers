@@ -162,6 +162,36 @@ esac
 assert_eq "git_clean_worktrees -b removed wt" "0" "$([ -d "${MAIN_REPO}-wt/feat_new-wt" ] && echo 1 || echo 0)"
 assert_eq "git_clean_worktrees -b deleted branch" "0" "$(git -C "$MAIN_REPO" show-ref --verify --quiet refs/heads/feat/new-wt && echo 1 || echo 0)"
 
+# 7. git_release semver calculation, safety guards, and --no-push -y tagging
+assert_eq "bump first patch" "v0.1.0" "$(_git_bump_semver "" "patch")"
+assert_eq "bump patch" "v0.2.2" "$(_git_bump_semver "v0.2.1" "patch")"
+assert_eq "bump minor" "v0.3.0" "$(_git_bump_semver "v0.2.1" "minor")"
+assert_eq "bump major" "v1.0.0" "$(_git_bump_semver "v0.2.1" "major")"
+assert_eq "bump explicit without v" "v2.4.0" "$(_git_bump_semver "v0.2.1" "2.4.0")"
+
+(
+  cd "$MAIN_REPO" || exit 1
+  git_release --no-push -y >/dev/null 2>&1
+)
+assert_eq "git_release created v0.1.0" "v0.1.0" "$(git -C "$MAIN_REPO" tag --list 'v*')"
+
+printf 'v2\n' >> "$MAIN_REPO/README.md"
+git -C "$MAIN_REPO" commit -q -am "second"
+(
+  cd "$MAIN_REPO" || exit 1
+  git_release minor --no-push -y >/dev/null 2>&1
+)
+assert_eq "git_release bumped minor to v0.2.0" "v0.2.0" "$(git -C "$MAIN_REPO" tag --list 'v*' --sort=-v:refname | head -n 1)"
+
+# Dirty tree guard rejects release without --allow-dirty
+printf 'dirty\n' >> "$MAIN_REPO/README.md"
+dirty_err="$(cd "$MAIN_REPO" && git_release --no-push -y 2>&1 || true)"
+case "$dirty_err" in
+  *"uncommitted changes"*) PASS=$((PASS + 1)) ;;
+  *) FAIL=$((FAIL + 1)); printf 'FAIL [git_release dirty guard]: %s\n' "$dirty_err" >&2 ;;
+esac
+git -C "$MAIN_REPO" checkout -q -- README.md
+
 SHELL_NAME="${ZSH_VERSION:+zsh}"
 SHELL_NAME="${SHELL_NAME:-bash}"
 printf 'test_git (%s): %d passed, %d failed\n' "$SHELL_NAME" "$PASS" "$FAIL"

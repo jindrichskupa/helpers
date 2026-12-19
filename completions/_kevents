@@ -1,0 +1,13 @@
+#compdef kevents
+
+_kevents() {
+  _arguments -s \
+    '(-n --namespace)'{-n,--namespace}'[Target namespace]:namespace:' \
+    '(-A --all-namespaces)'{-A,--all-namespaces}'[Events across all namespaces]' \
+    '(-W --warnings)'{-W,--warnings}'[Only Warning events]' \
+    '(-w --watch)'{-w,--watch}'[Stream events continuously]' \
+    '--tail[Limit to last N events]:count:' \
+    '(-h --help)'{-h,--help}'[Show help]'
+}
+
+_kevents "$@"

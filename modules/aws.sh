@@ -6,6 +6,7 @@
 # @cmd aws_ssm_tunnel - Alias for awstunnel
 # @cmd awsp - Switch AWS_PROFILE (+ AWS_REGION) interactively via fzf
 # @cmd aws_profile - Alias for awsp
+# @cmd creds_login - Pick a credsd credential via fzf (expired first) and run creds login
 
 _aws_check_session() {
   local profile="$1"
@@ -701,4 +702,163 @@ awstunnel() {
 
 aws_ssm_tunnel() {
   awstunnel "$@"
+}
+
+_creds_login_usage() {
+  cat <<'EOF'
+Usage:
+  creds_login [options] [credential-name]
+
+Lists AWS Credential Daemon (`credsd`) credentials sorted with expired /
+unauthenticated entries first, lets you pick via fzf, and runs
+`creds login --credential <name>`.
+
+Options:
+  -e, --expired           Only show expired / unauthenticated credentials
+  -a, --all-expired       Run `creds login` for every expired credential
+  -t, --tag <KEY[=VAL]>   Filter credentials by credsd tag
+  -l, --ls                Print formatted status table without logging in
+  -h, --help              Show this help
+
+Examples:
+  creds_login                    # Pick credential via fzf (expired on top) and login
+  creds_login scroll-sso         # Login directly to `scroll-sso`
+  creds_login --all-expired      # Re-authenticate all expired credentials
+  creds_login --ls               # Show status overview of credsd credentials
+EOF
+}
+
+creds_login() {
+  _helpers_require_cmd creds || return 1
+
+  local expired_only=0
+  local all_expired=0
+  local list_only=0
+  local tag_filter=""
+  local cred_name=""
+
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -h|--help)
+        _creds_login_usage
+        return 0
+        ;;
+      -e|--expired)
+        expired_only=1
+        shift
+        ;;
+      -a|--all-expired)
+        all_expired=1
+        expired_only=1
+        shift
+        ;;
+      -l|--ls|--list)
+        list_only=1
+        shift
+        ;;
+      -t|--tag)
+        [ $# -ge 2 ] || { _helpers_log_error "missing value for $1"; return 1; }
+        tag_filter="$2"
+        shift 2
+        ;;
+      --tag=*)
+        tag_filter="${1#*=}"
+        shift
+        ;;
+      -*)
+        _helpers_log_error "unknown option: $1 (try: creds_login --help)"
+        return 1
+        ;;
+      *)
+        cred_name="$1"
+        shift
+        ;;
+    esac
+  done
+
+  if [ -n "$cred_name" ] && [ "$list_only" -eq 0 ]; then
+    creds login --credential "$cred_name"
+    return $?
+  fi
+
+  _helpers_require_cmd jq || return 1
+
+  local raw_json
+  if [ -n "$tag_filter" ]; then
+    raw_json="$(creds -q list --format json --tag "$tag_filter" 2>&1)" || {
+      _helpers_log_error "creds list failed"
+      printf '%s\n' "$raw_json" >&2
+      return 1
+    }
+  else
+    raw_json="$(creds -q list --format json 2>&1)" || {
+      _helpers_log_error "creds list failed"
+      printf '%s\n' "$raw_json" >&2
+      return 1
+    }
+  fi
+
+  # Normalize both `[...]` and `{credentials: [...]}` shapes; sort expired/needs-login first.
+  local rows
+  rows="$(printf '%s' "$raw_json" | jq -r --argjson eonly "$expired_only" '
+    (if type == "array" then . else (.credentials // []) end)
+    | map(
+        (.name // .credential // .id // "") as $name
+        | ((.status // .state // "unknown") | tostring) as $st
+        | (($st | ascii_downcase) | test("expir|unauth|logged_out|signed_out|invalid|missing|needs|error|fail")) as $is_exp
+        | {
+            name: $name,
+            status: $st,
+            is_expired: $is_exp,
+            provider: ((.provider // .kind // .source // "-") | tostring),
+            expires: ((.expires_at // .expiration // .session_expires_at // "-") | tostring)
+          }
+      )
+    | map(select(.name != "" and ($eonly == 0 or .is_expired)))
+    | sort_by((if .is_expired then 0 else 1 end), .name)
+    | .[]
+    | "\(.name)\t\(.status)\t\(.provider)\t\(.expires)"
+  ' 2>/dev/null)" || {
+    _helpers_log_error "failed to parse JSON from creds list"
+    return 1
+  }
+
+  if [ -z "$rows" ]; then
+    if [ "$expired_only" -eq 1 ]; then
+      _helpers_log_ok "No expired credsd credentials found."
+    else
+      _helpers_log_info "No credsd credentials configured."
+    fi
+    return 0
+  fi
+
+  if [ "$list_only" -eq 1 ]; then
+    printf '%-26s %-16s %-16s %s\n' "CREDENTIAL" "STATUS" "PROVIDER" "EXPIRES"
+    printf '%s\n' "$rows" | awk -F'\t' '{ printf "%-26s %-16s %-16s %s\n", $1, $2, $3, $4 }'
+    return 0
+  fi
+
+  local targets=""
+  if [ "$all_expired" -eq 1 ]; then
+    targets="$(printf '%s\n' "$rows" | awk -F'\t' '{print $1}')"
+  else
+    _helpers_require_cmd fzf || return 1
+    local selected
+    selected="$(
+      printf '%s\n' "$rows" | awk -F'\t' '{ printf "%-26s %-16s %-16s %s\n", $1, $2, $3, $4 }' \
+        | fzf -m --prompt="creds login (Tab for multiple)> " --height=50% --layout=reverse
+    )" || return 0
+    [ -n "$selected" ] || return 0
+    targets="$(printf '%s\n' "$selected" | awk '{print $1}')"
+  fi
+
+  local name failed=0
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    _helpers_log_info "Running: creds login --credential ${name}"
+    creds login --credential "$name" || failed=1
+  done <<EOF
+$targets
+EOF
+  return $failed
 }

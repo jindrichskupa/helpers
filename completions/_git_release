@@ -1,0 +1,27 @@
+#compdef git_release
+
+_git_release() {
+  local -a bumps
+  bumps=(
+    'patch:Bump patch version (vX.Y.Z+1)'
+    'minor:Bump minor version (vX.Y+1.0)'
+    'major:Bump major version (vX+1.0.0)'
+  )
+
+  _arguments -s \
+    '1: :->bump' \
+    '(-r --remote)'{-r,--remote}'[Git remote]:remote:' \
+    '(-m --message)'{-m,--message}'[Annotated tag message]:message:' \
+    '--no-push[Create tag locally without pushing]' \
+    '--allow-dirty[Skip clean working tree check]' \
+    '--allow-branch[Allow tagging from non-main/master branch]' \
+    '(-n --dry-run)'{-n,--dry-run}'[Preview next tag without creating/pushing]' \
+    '(-y --yes)'{-y,--yes}'[Skip confirmation prompt]' \
+    '(-h --help)'{-h,--help}'[Show help]'
+
+  if [[ "$state" == "bump" ]]; then
+    _describe 'release bump' bumps
+  fi
+}
+
+_git_release "$@"

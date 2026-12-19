@@ -1,0 +1,14 @@
+#compdef kpf
+
+_kpf() {
+  _arguments -s \
+    '(-n --namespace)'{-n,--namespace}'[Target namespace]:namespace:' \
+    '(-A --all-namespaces)'{-A,--all-namespaces}'[List across all namespaces]' \
+    '(--services --svc)'{--services,--svc}'[Only list Services]' \
+    '(--pods --pod)'{--pods,--pod}'[Only list Pods]' \
+    '(-l --local-port)'{-l,--local-port}'[Local port]:port:' \
+    '--address[Bind address]:address:' \
+    '(-h --help)'{-h,--help}'[Show help]'
+}
+
+_kpf "$@"

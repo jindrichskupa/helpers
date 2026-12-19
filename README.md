@@ -70,10 +70,11 @@ Kompletní přehled všech dostupných funkcí vypíše příkaz `helpers` (př�
 │   ├── common.sh            # Logování, kontrola příkazů, portabilní UTC datum
 │   └── envfile.sh           # Bezpečný upsert/append do .env / .envrc (chmod 600, bez úniku v ps)
 ├── modules/
-│   ├── aws.sh               # `awspsql`, `awstunnel`, `awsp` (`aws_profile`)
-│   ├── git.sh               # `clone`, `precommit`, `git_clean_branches`, `git_clean_worktrees`, `gwt`
+│   ├── aws.sh               # `awspsql`, `awstunnel`, `awsp`, `creds_login`
+│   ├── dev.sh               # `jwt_decode`, `tls_cert`, `ports`
+│   ├── git.sh               # `clone`, `precommit`, `git_clean_branches`, `git_clean_worktrees`, `git_release`, `gwt`
 │   ├── gitlab.sh            # `gl_token`, `gitlab2envs` (`gl_vars`), `gl_mr`, `gl_ci`
-│   ├── k8s.sh               # `ksecret`, `klogs`, `kexec`, `kctx`, `kns`
+│   ├── k8s.sh               # `ksecret`, `klogs`, `kexec`, `kctx`, `kns`, `kpf`, `kevents`
 │   ├── projects.sh          # `prj`, `prjcode`, `work`, `workcode`, `prjold`, `prjcodeold`
 │   └── terraform.sh         # `tf`, `otf`, `tf_gl_init`, `tf_state`, `tf_clean`
 └── tests/
@@ -122,7 +123,7 @@ gitlab2envs prod --no-file    # jen export do shellu
 
 ---
 
-### `modules/git.sh` — `clone`, `precommit`, `git_clean_branches`, `git_clean_worktrees`
+### `modules/git.sh` — `clone`, `precommit`, `git_clean_branches`, `git_clean_worktrees`, `git_release`, `gwt`
 
 - **`clone <url> [git-clone-args...]`** — naklonuje libovolné Git URL do `~/Src/<domena>/<skupiny...>/<repo>` a přepne se do něj (`--no-cd`, `--dry-run`, `--dir`).
   - Podporuje GitLab (vnořené skupiny), GitHub, vlastní SSH porty i Azure DevOps (`dev.azure.com` a `*.visualstudio.com`, HTTPS i SSH do shodné cesty, včetně dekódování `%20`).
@@ -136,6 +137,15 @@ gitlab2envs prod --no-file    # jen export do shellu
   - `-f / --force` — odemkne a odstraní i dirty/locked worktrees.
   - `--prune-only` — jen pročistí mrtvá metadata (`git worktree prune`).
 - **`gwt`** — správce worktrees v aktuálním repu: `gwt` (přepnutí přes `fzf`), `gwt ls`, `gwt add <branch> [base]`, `gwt clean` / `gwt rm`.
+- **`git_release [patch|minor|major|vX.Y.Z]`** — zkontroluje čistý strom na `main`/`master`, vypíše commity od posledního tagu, spočítá další semver a po potvrzení vytvoří annotated tag a pushne ho (`--dry-run`, `--no-push`, `-y`).
+
+---
+
+### `modules/dev.sh` — `jwt_decode`, `tls_cert`, `ports`
+
+- **`jwt_decode [token]`** (nebo ze `stdin`) — dekóduje JWT header + payload (stripne případný prefix `Bearer `) a vypíše čitelné UTC časy a zbývající platnost pro `exp`/`iat`/`nbf` (`--raw` pro čistý JSON).
+- **`tls_cert <host[:port]|url>`** — vypíše subject, issuer, SAN domény a expiraci TLS certifikátu (`--full` pro celý výstup).
+- **`ports [filter] [-k/--kill]`** — přehled naslouchajících TCP portů (s `-k` interaktivní zabití procesu přes `fzf`).
 
 ---
 
@@ -147,7 +157,7 @@ gitlab2envs prod --no-file    # jen export do shellu
 
 ---
 
-### `modules/aws.sh` — `awspsql`, `awstunnel`, `awsp`
+### `modules/aws.sh` — `awspsql`, `awstunnel`, `awsp`, `creds_login`
 
 - **`awspsql`** — sjednocené připojení k AWS RDS instancím i Aurora clusterům (PostgreSQL) přes krátkodobý IAM auth token:
   - Načte instance i Aurora clustery (writer + reader) včetně reálného portu, filtruje na PostgreSQL enginy (`--all-engines` pro vše).
@@ -156,15 +166,18 @@ gitlab2envs prod --no-file    # jen export do shellu
   - Podporuje tunel přes `--local [port]` i `--token-only` (např. `awspsql -p prod --token-only | pbcopy` pro DataGrip/DBeaver) a `--sso` pro automatický `aws sso login`.
 - **`awstunnel` (`aws_ssm_tunnel`)** — přes `fzf` vybere AWS profil → SSM-online EC2 bastion (vč. `Name` tagu) → cílový RDS/Aurora endpoint (nebo vlastní `host:port`) a spustí `AWS-StartPortForwardingSessionToRemoteHost` na `localhost:<port>`. Přímý parťák k `awspsql --local`.
 - **`awsp [profile] [--sso]` (`aws_profile`)** — rychlé přepnutí `AWS_PROFILE` (+ `AWS_REGION`) přes `fzf`.
+- **`creds_login [options] [name]`** — nad `creds list --format json` vybere přes `fzf` `credsd` credential (expirované řadí nahoru) a spustí `creds login` (`--all-expired`, `--ls`, `--tag`).
 
 ---
 
-### `modules/k8s.sh` — `ksecret`, `klogs`, `kexec`, `kctx`, `kns`
+### `modules/k8s.sh` — `ksecret`, `klogs`, `kexec`, `kctx`, `kns`, `kpf`, `kevents`
 
 - **`ksecret [options] [name]`** — vybere Secret přes `fzf` (`-n <ns>` / `-A`) a vypíše všechny klíče base64-dekódované (`--key <k>` jen hodnotu jednoho klíče, `--keys`, `--json`).
 - **`klogs [options] [query]`** — vybere Pod (a případně kontejner) přes `fzf` a pustí `kubectl logs -f --tail=100` (`-p/--previous`, `--no-follow`, `-n`, `-A`).
 - **`kexec [options] [query] [-- <cmd>]`** — vybere Pod (+ kontejner) přes `fzf` a otevře `bash` (s fallbackem na `sh`) nebo vlastní příkaz.
 - **`kctx [context|-]` / `kns [ns|-]`** — rychlé přepínání kontextu / namespace přes `fzf` s podporou `-` pro návrat na předchozí.
+- **`kpf [options] [query]`** — interaktivní `kubectl port-forward` přes `fzf` (Service i Pod porty; privilegované porty `<1024` automaticky mapuje na `10000 + port`).
+- **`kevents [options]`** — chronologicky seřazené události v namespace (`-W/--warnings`, `-w/--watch`, `--tail N`, `-A`).
 
 ---
 
